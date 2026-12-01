@@ -4,7 +4,7 @@
   gather_facts: false
 
   vars_files:
-    - ../../setup/0_ansible_vault_storage_var.yml
+    - ../../day0/0_ansible_vault_storage_var.yml
 
   vars:
     # Target LDEV to clean up

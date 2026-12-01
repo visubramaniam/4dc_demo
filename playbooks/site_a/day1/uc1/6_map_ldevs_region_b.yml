@@ -4,7 +4,7 @@
   gather_facts: false
 
   vars_files:
-    - ../../setup/0_ansible_vault_storage_var.yml
+    - ../../day0/0_ansible_vault_storage_var.yml
     - 0_region_b.yml
 
   tasks:
