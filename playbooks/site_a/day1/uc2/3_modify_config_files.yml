@@ -1,0 +1,115 @@
+---
+- name: UC2 - Modify HORCM Configs and Restart Instances
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    local_conf_dir: "{{ playbook_dir }}/../uc1"
+    sys_etc_dir: "/etc"
+    
+    # Files from which all occurrences of the target LDEV line need to be removed
+    config_files_to_modify:
+      - horcm100.conf
+      - horcm101.conf
+      - horcm200.conf
+      - horcm110.conf
+      - horcm111.conf
+      - horcm210.conf
+
+    # All files to copy to /etc including horcm201.conf
+    config_files_to_copy:
+      - horcm100.conf
+      - horcm101.conf
+      - horcm200.conf
+      - horcm201.conf
+      - horcm110.conf
+      - horcm111.conf
+      - horcm210.conf
+
+    group_configurations:
+      - { name: "DEMO_ESX_R_A_GAD", instance: 100 }
+      - { name: "DEMO_ESX_R_A_HUR_M", instance: 110 }
+      - { name: "DEMO_ESX_R_A_HUR", instance: 111 }
+      - { name: "DEMO_ESX_R_B_GAD", instance: 200 }
+
+  tasks:
+    #####################################################################
+    # STEP A: DELETE LINES CONTAINING target LDEV (df:03)
+    #####################################################################
+    - name: Remove df:03 entries from HORCM local config files
+      ansible.builtin.lineinfile:
+        path: "{{ local_conf_dir }}/{{ item }}"
+        regexp: '^.*df:03.*$'
+        state: absent
+      loop: "{{ config_files_to_modify }}"
+
+    #####################################################################
+    # STEP B: COPY ALL CONFIG FILES TO /etc
+    #####################################################################
+    - name: Copy modified copy configs to standard system directory (/etc)
+      ansible.builtin.copy:
+        src: "{{ local_conf_dir }}/{{ item }}"
+        dest: "{{ sys_etc_dir }}/{{ item }}"
+        owner: root
+        group: root
+        mode: '0644'
+      loop: "{{ config_files_to_copy }}"
+
+    #####################################################################
+    # STEP C: RESTART HORCM INSTANCES
+    #####################################################################
+    - name: Stop HORCM Instances
+      ansible.builtin.command:
+        argv:
+          - horcmshutdown.sh
+          - "100"
+          - "101"
+          - "200"
+          - "201"
+          - "110"
+          - "111"
+          - "210"
+      failed_when: false
+      changed_when: true
+
+    - name: Start HORCM Instances
+      ansible.builtin.command:
+        argv:
+          - horcmstart.sh
+          - "100"
+          - "101"
+          - "200"
+          - "201"
+          - "110"
+          - "111"
+          - "210"
+      changed_when: true
+
+    #####################################################################
+    # STEP D: VERIFY AND OUTPUT
+    #####################################################################
+    - name: Verify pair display configuration status
+      ansible.builtin.command:
+        argv:
+          - pairdisplay
+          - -g
+          - "{{ item.name }}"
+          - -fcx
+          - -CLI
+          - -I{{ item.instance }}
+      loop: "{{ group_configurations }}"
+      loop_control:
+        label: "Check status of {{ item.name }}"
+      register: final_pairdisplay
+      changed_when: false
+
+    - name: Output final replication status
+      ansible.builtin.debug:
+        msg:
+          - "========================================================================================================================"
+          - "Replication Group: {{ item.item.name }} (Instance: {{ item.item.instance }})"
+          - "========================================================================================================================"
+          - "{{ (item.stdout | replace('\t', '        ')).splitlines() }}"
+      loop: "{{ final_pairdisplay.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"

@@ -1,0 +1,45 @@
+---
+- name: Split replication pair
+  ansible.builtin.command:
+    argv: >-
+      {{
+        [
+          'pairsplit',
+          '-g', pair_config.name,
+          '-d', pair_config.device_name
+        ]
+        + (['-S'] if (pair_config.option | default('') | trim) == '-S' else [])
+        + ['-I' ~ (pair_config.instance | string)]
+      }}
+  register: pairsplit_out
+  failed_when:
+    - pairsplit_out.rc != 0
+    - "'not refer' not in (pairsplit_out.stderr | default('') | lower)"
+    - "'cmd' not in (pairsplit_out.stderr | default('') | lower)"
+  changed_when: pairsplit_out.rc == 0
+
+- name: Verify pair status after split
+  ansible.builtin.command:
+    argv:
+      - pairdisplay
+      - -g
+      - "{{ pair_config.name }}"
+      - -d
+      - "{{ pair_config.device_name }}"
+      - -fcx
+      - "-I{{ pair_config.instance }}"
+  register: pairdisplay_status
+  until: >-
+    (
+      (pair_config.option | default('') | trim) == '-S'
+      and 'SMPL' in pairdisplay_status.stdout
+    )
+    or
+    (
+      (pair_config.option | default('') | trim) != '-S'
+      and 'PSUS' in pairdisplay_status.stdout
+    )
+  retries: 30
+  delay: 10
+  changed_when: false
+

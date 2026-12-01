@@ -1,0 +1,130 @@
+####################################################################
+# pre_provision_vars.yml
+# - Values containing leading zeros or colons should be quoted.
+# - Sections are ordered by the sequence of tasks: connection → pools → LDEVs
+#   → ports/hostgroups → host mode/HMOs → initiators/WWNs/CHAP → resource/copy
+#   groups → quorum → remote paths/connections → GAD pairing → diagnostics.
+####################################################################
+
+####################################################################
+# Playbook States
+####################################################################
+state_absent: absent
+state_present: present
+state_restore: restore
+state_resync: resync
+state_split: split
+state_sync: sync
+
+####################################################################
+# Substates (spec.state inner field)
+####################################################################
+substate_absent: absent
+substate_add_chap_user: add_chap_user
+substate_add_iscsi_initiator: add_iscsi_initiator
+substate_add_wwn: add_wwn
+substate_present_ldev: present_ldev
+substate_remove_chap_user: remove_chap_user
+substate_remove_iscsi_initiator: remove_iscsi_initiator
+substate_remove_wwn: remove_wwn
+substate_set_host_mode_and_hmo: set_host_mode_and_hmo
+substate_unpresent_ldev: unpresent_ldev
+
+# NOTE: mcu ldevs/hgs will be move to the mcu resource group and rcu hg on rcu resourcegroup
+#       existing copygroup should also be in the same resource group
+
+####################################################################
+# CopyGroup & Copy Pair Name
+####################################################################
+copy_group_name: "DEMO_ESX_R_B_GAD"
+copy_pair_name_prefix: "demogad_b_"
+mirror_unit_number: 3 # only 1, 2, 3
+
+####################################################################
+# LDEVs and Volume Layout
+####################################################################
+ldev_end_id: 57090
+ldev_start_id: 57088
+ldev_name_prefix: DEMO_B_GAD_
+ldev_size: 10GB
+
+####################################################################
+# Hostgroups
+# Note: uppercase wwns hex value, and must not already registered/used
+####################################################################
+mcu_host_groups:
+  - name: "ESX_R_B_M_HG_FA"
+    port_id: CL3-A
+    host_mode: "VMWARE_EXTENSION"
+    host_mode_options: [54,63,114]
+    wwns:
+    - wwn: "1000b47af1d2f11e"
+  - name: "ESX_R_B_M_HG_FB"
+    port_id: CL4-A
+    host_mode: "VMWARE_EXTENSION"
+    host_mode_options: [54,63,114]
+    wwns:
+    - wwn: "1000b47af1d2f11f"
+
+rcu_host_groups:
+  - name: "ESX_R_B_R_HG_FA"
+    port_id: CL1-A
+    host_mode: "VMWARE_EXTENSION"
+    host_mode_options: [54,63,114]
+    wwns:
+    - wwn: "1000b47af1d2f136"
+  - name: "ESX_R_B_R_HG_FB"
+    port_id: CL2-A
+    host_mode: "VMWARE_EXTENSION"
+    host_mode_options: [54,63,114]
+    wwns:
+    - wwn: "1000b47af1d2f137"
+
+####################################################################
+# Storage Pools
+####################################################################
+mcu_pool_name: Production
+mcu_pool_type: HDP
+
+rcu_pool_name: Pool_5100
+rcu_pool_type: HDP
+
+####################################################################
+# Resource Groups
+####################################################################
+mcu_rg_name: "DEMO_VSM_R_B"
+rcu_rg_name: "DEMO_VSM_R_B"
+mcu_virtual_serial_number: "33333"
+mcu_vsm_model: "VSP_5500"
+rcu_virtual_serial_number: "33333"
+rcu_vsm_model: "VSP_5500"
+
+####################################################################
+# Quorum Configuration
+####################################################################
+mcu_quorum_id: 1
+mcu_quorum_ldev: 61441
+mcu_storage_type: M8
+rcu_quorum_id: 1
+rcu_quorum_ldev: 61441
+rcu_storage_type: M8
+
+####################################################################
+# Connection and Environment
+# Make sure to check your current port connection lists
+####################################################################
+path_group_id: 0
+
+#####################################################################
+###########JNL Configuration#########################################
+#####################################################################
+jnl_ldev_name_prefix: "JNL"
+journal_ldev_config:
+  storage: "MCU,RCU"
+  pool_id: 0
+  start_ldev_id: 56832
+  count: 1
+  size_gb: "100GB"
+  start_journal_id: 20
+  copy_pace_setting: "MEDIUM"
+  mirror_unit_number_hur: 1

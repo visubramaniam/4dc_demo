@@ -1,0 +1,24 @@
+---
+# Snapshot configs
+snapshot_group: "DEMO"
+mirror_id: 6
+snap_mode: "cascade"
+snapshot_pool: 0
+unit_id: 0
+horcm_instance: 0
+
+# VSM configs
+vsm_resource_group: "DEMO_VSM_R_B"
+
+# Source P-VOL to Target S-VOL pairings
+ldev_mappings:
+  - { pvol: "df:00", svol: "da:00" }
+  - { pvol: "df:01", svol: "da:01" }
+  - { pvol: "df:02", svol: "da:02" }
+
+# Target Ports for LUN Mapping
+lun_ports:
+  - "CL3-A-1"
+  - "CL3-A-3"
+  - "CL4-A-1"
+  - "CL4-A-3"

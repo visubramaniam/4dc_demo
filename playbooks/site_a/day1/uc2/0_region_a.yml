@@ -1,0 +1,16 @@
+---
+target_ldev: "df:03"
+ldev_capacity: "10G"
+ldev_pool: 0
+vsm_resource_group: "DEMO_VSM_R_A"
+cci_horcm_instance: 0
+mcu_unit: 3 # Serial 542244 (Region A DC1)
+rcu_unit: 2 # Serial 560110 (Region A DC2)
+mcu_ports:
+  - "CL1-A-3"
+  - "CL2-A-3"
+rcu_ports:
+  - "CL1-A-5"
+  - "CL2-B-5"
+copy_group_name: "DEMO_ESX_R_A_GAD"
+pair_instance: 100

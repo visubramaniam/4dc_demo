@@ -1,0 +1,61 @@
+---
+- name: UC1 - Modify and Apply HORCM configs
+  hosts: localhost
+  gather_facts: false
+
+  vars_files:
+    - 0_region_a.yml
+
+  vars:
+    local_conf_dir: "{{ playbook_dir }}"
+    sys_etc_dir: "/etc"
+
+  tasks:
+    - name: Update horcm100.conf with df:03 entry
+      ansible.builtin.lineinfile:
+        path: "{{ local_conf_dir }}/horcm100.conf"
+        insertafter: '^DEMO_ESX_R_A_GAD\s+DEMO_GAD_A_02\s+542244\s+df:02\s+h3'
+        line: "DEMO_ESX_R_A_GAD DEMO_GAD_A_03 542244 df:03 h3"
+        state: present
+      register: edit_100
+
+    - name: Update horcm101.conf with df:03 entry
+      ansible.builtin.lineinfile:
+        path: "{{ local_conf_dir }}/horcm101.conf"
+        insertafter: '^DEMO_ESX_R_A_GAD\s+DEMO_GAD_A_02\s+560110\s+df:02\s+h3'
+        line: "DEMO_ESX_R_A_GAD DEMO_GAD_A_03 560110 df:03 h3"
+        state: present
+      register: edit_101
+
+    - name: Copy horcm100.conf to target system /etc
+      ansible.builtin.copy:
+        src: "{{ local_conf_dir }}/horcm100.conf"
+        dest: "{{ sys_etc_dir }}/horcm100.conf"
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Copy horcm101.conf to target system /etc
+      ansible.builtin.copy:
+        src: "{{ local_conf_dir }}/horcm101.conf"
+        dest: "{{ sys_etc_dir }}/horcm101.conf"
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Restart HORCM Instances 100 & 101
+      ansible.builtin.command:
+        argv:
+          - horcmshutdown.sh
+          - "100"
+          - "101"
+      failed_when: false
+      changed_when: true
+
+    - name: Start HORCM Instances 100 & 101
+      ansible.builtin.command:
+        argv:
+          - horcmstart.sh
+          - "100"
+          - "101"
+      changed_when: true

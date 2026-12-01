@@ -1,0 +1,126 @@
+---
+- name: Day 3 - Clean up Snapshot Mappings and Delete LUN Paths
+  hosts: localhost
+  gather_facts: false
+
+  vars_files:
+    - ../day0/0_ansible_vault_storage_var.yml
+    - uc8/0_vars.yml
+
+  tasks:
+    #####################################################################
+    # STEP A: RAIDCOM LOGIN
+    #####################################################################
+    - name: Login to RAIDCOM on target storage unit
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - -login
+          - "{{ vault_storage_username }}"
+          - "{{ vault_storage_secret }}"
+          - -I{{ horcm_instance }}
+          - -u
+          - "{{ unit_id }}"
+      no_log: true
+      changed_when: false
+
+    #####################################################################
+    # STEP B: UNMAP SNAPSHOTS
+    #####################################################################
+    - name: Unmap snapshots for target P-VOL LDEVs
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - unmap
+          - snapshot
+          - -ldev_id
+          - "{{ item.pvol }}"
+          - -snapshotgroup
+          - "{{ snapshot_group }}"
+          - -I{{ horcm_instance }}
+          - -u
+          - "{{ unit_id }}"
+      loop: "{{ ldev_mappings }}"
+      loop_control:
+        label: "Unmap Snapshot: {{ item.pvol }} | Group: {{ snapshot_group }}"
+      register: unmap_snap_out
+      failed_when:
+        - unmap_snap_out.rc != 0
+        - "'not exist' not in (unmap_snap_out.stderr | default('') | lower) and 'not bound' not in (unmap_snap_out.stderr | default('') | lower) and 'not mapped' not in (unmap_snap_out.stderr | default('') | lower)"
+      changed_when: unmap_snap_out.rc == 0
+
+    #####################################################################
+    # STEP C: DELETE LUN PATH PATHS
+    #####################################################################
+    - name: Delete LUN paths for target S-VOL LDEVs across ports
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - delete
+          - lun
+          - -ldev_id
+          - "{{ item.1.svol }}"
+          - -port
+          - "{{ item.0 }}"
+          - -I{{ horcm_instance }}
+          - -u
+          - "{{ unit_id }}"
+      loop: "{{ lun_ports | product(ldev_mappings) | list }}"
+      loop_control:
+        label: "Port: {{ item.0 }} | S-VOL: {{ item.1.svol }}"
+      register: delete_lun_out
+      failed_when:
+        - delete_lun_out.rc != 0
+        - "'not exist' not in (delete_lun_out.stderr | default('') | lower) and 'not defined' not in (delete_lun_out.stderr | default('') | lower)"
+      changed_when: delete_lun_out.rc == 0
+
+    #####################################################################
+    # STEP D: VERIFY VIRTUAL LDEVS
+    #####################################################################
+    - name: Query Virtual LDEV configuration (VIR_LDEV)
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - get
+          - ldev
+          - -ldev_id
+          - "{{ item.svol }}"
+          - -I{{ horcm_instance }}
+          - -u
+          - "{{ unit_id }}"
+      loop: "{{ ldev_mappings }}"
+      loop_control:
+        label: "Querying S-VOL {{ item.svol }}"
+      register: get_ldev_out
+      changed_when: false
+
+    - name: Display Virtual LDEV properties
+      ansible.builtin.debug:
+        msg: "{{ item.stdout_lines | select('search', 'VIR_LDEV') | list }}"
+      loop: "{{ get_ldev_out.results }}"
+      loop_control:
+        label: "S-VOL {{ item.item.svol }}"
+
+    #####################################################################
+    # STEP E: DELETE LDEVS
+    #####################################################################
+    - name: Delete target S-VOL LDEVs
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - delete
+          - ldev
+          - -ldev_id
+          - "{{ item.svol }}"
+          - -I{{ horcm_instance }}
+          - -u
+          - "{{ unit_id }}"
+      loop: "{{ ldev_mappings }}"
+      loop_control:
+        label: "Delete S-VOL {{ item.svol }}"
+      register: delete_ldev_out
+      failed_when:
+        - delete_ldev_out.rc != 0
+        - "'not exist' not in (delete_ldev_out.stderr | default('') | lower) and 'not defined' not in (delete_ldev_out.stderr | default('') | lower)"
+      changed_when: delete_ldev_out.rc == 0
+

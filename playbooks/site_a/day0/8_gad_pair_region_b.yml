@@ -1,0 +1,130 @@
+---
+- name: Create GAD LDEVs and Maps through CCI
+  hosts: localhost
+  gather_facts: false
+
+  vars_files:
+    - 0_ansible_vault_storage_var.yml
+    - 0_storage_vars_region_b.yml
+
+  vars:
+    cci_raidcom_horcm_instance: 0
+    cci_remote_storage_unit: 1
+    ldev_capacity: "10G"
+    target_ports:
+      - "CL1-A-2"
+      - "CL2-A-2"
+
+  tasks:
+    - name: Validate GAD CCI configuration
+      ansible.builtin.assert:
+        that:
+          - ldev_start_id is defined
+          - ldev_end_id is defined
+          - ldev_start_id | int <= ldev_end_id | int
+        fail_msg: "Define variables ldev_start_id and ldev_end_id."
+
+    - name: Log in to RAIDCOM for RCU storage unit
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - -login
+          - "{{ vault_storage_username }}"
+          - "{{ vault_storage_secret }}"
+          - -I{{ cci_raidcom_horcm_instance }}
+          - -u
+          - "{{ cci_remote_storage_unit }}"
+      no_log: true
+      changed_when: false
+
+    - name: Create secondary GAD LDEVs on RCU (Unit 1)
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - add
+          - ldev
+          - -ldev_id
+          - "{{ ('%04x' | format(item))[0:2] }}:{{ ('%04x' | format(item))[2:4] }}"
+          - -pool
+          - "{{ rcu_pool_id | default(0) }}"
+          - -capacity
+          - "{{ ldev_capacity }}"
+          - -I{{ cci_raidcom_horcm_instance }}
+          - -u
+          - "{{ cci_remote_storage_unit }}"
+      loop: "{{ range(ldev_start_id | int, (ldev_end_id | int) + 1) | list }}"
+      loop_control:
+        label: "LDEV {{ item }} ({{ ('%04x' | format(item))[0:2] }}:{{ ('%04x' | format(item))[2:4] }})"
+      register: add_ldev_results
+      failed_when:
+        - add_ldev_results.rc != 0
+        - "'already' not in (add_ldev_results.stderr | default('') | lower)"
+      changed_when: add_ldev_results.rc == 0
+
+    - name: Map secondary LDEVs to target paths on RCU (Unit 1)
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - add
+          - lun
+          - -port
+          - "{{ item.1 }}"
+          - -ldev_id
+          - "{{ ('%04x' | format(item.0))[0:2] }}:{{ ('%04x' | format(item.0))[2:4] }}"
+          - -I{{ cci_raidcom_horcm_instance }}
+          - -u
+          - "{{ cci_remote_storage_unit }}"
+      loop: "{{ range(ldev_start_id | int, (ldev_end_id | int) + 1) | list | product(target_ports) | list }}"
+      loop_control:
+        label: "LDEV {{ item.0 }} -> Port {{ item.1 }}"
+      register: add_lun_results
+      failed_when:
+        - add_lun_results.rc != 0
+        - "'already' not in (add_lun_results.stderr | default('') | lower) and 'used' not in (add_lun_results.stderr | default('') | lower)"
+      changed_when: add_lun_results.rc == 0
+
+    - name: Shutdown HORCM instance 201
+      ansible.builtin.command:
+        argv:
+          - horcmshutdown.sh
+          - "201"
+      failed_when: false
+      changed_when: true
+
+    - name: Start HORCM instance 201
+      ansible.builtin.command:
+        argv:
+          - horcmstart.sh
+          - "201"
+      changed_when: true
+
+    - name: Query RAID group configurations on instance 201
+      ansible.builtin.command:
+        argv:
+          - raidqry
+          - -g
+          - -I201
+      register: raidqry_result
+      changed_when: false
+
+    - name: Show raidqry output
+      ansible.builtin.debug:
+        var: raidqry_result.stdout_lines
+
+    - name: Create GAD pairs using paircreate on instance 200
+      ansible.builtin.command:
+        argv:
+          - paircreate
+          - -g
+          - "{{ copy_group_name | default('DEMO_ESX_R_B_GAD') }}"
+          - -fg
+          - never
+          - -vl
+          - -jq
+          - "1"
+          - -I200
+      register: paircreate_result
+      failed_when:
+        - paircreate_result.rc != 0
+        - "'already' not in (paircreate_result.stderr | default('') | lower)"
+      changed_when: paircreate_result.rc == 0      

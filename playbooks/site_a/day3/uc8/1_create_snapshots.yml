@@ -1,0 +1,277 @@
+---
+- name: UC8 - Create Thin Image Snapshots, Provision S-VOLs, and Assign Virtual LUNs
+  hosts: localhost
+  gather_facts: false
+
+  vars_files:
+    - ../../day0/0_ansible_vault_storage_var.yml
+    - 0_vars.yml
+
+  tasks:
+    #####################################################################
+    # STEP A: RAIDCOM LOGIN
+    #####################################################################
+    - name: Login to RAIDCOM on target storage unit
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - -login
+          - "{{ vault_storage_username }}"
+          - "{{ vault_storage_secret }}"
+          - -I{{ horcm_instance }}
+          - -u
+          - "{{ unit_id }}"
+      no_log: true
+      changed_when: false
+
+    #####################################################################
+    # STEP B: REGISTER SNAPSHOTS
+    #####################################################################
+    - name: Register snapshots for target P-VOLs
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - add
+          - snapshot
+          - -ldev_id
+          - "{{ item.pvol }}"
+          - -pool
+          - "{{ snapshot_pool }}"
+          - -snapshotgroup
+          - "{{ snapshot_group }}"
+          - -mirror_id
+          - "{{ mirror_id }}"
+          - -snap_mode
+          - "{{ snap_mode }}"
+          - -I{{ horcm_instance }}
+          - -u
+          - "{{ unit_id }}"
+      loop: "{{ ldev_mappings }}"
+      loop_control:
+        label: "P-VOL: {{ item.pvol }} -> Group: {{ snapshot_group }}"
+      register: snap_reg_out
+      failed_when:
+        - snap_reg_out.rc != 0
+        - "'already' not in (snap_reg_out.stderr | default('') | lower)"
+      changed_when: snap_reg_out.rc == 0
+
+    #####################################################################
+    # STEP C: SPLIT SNAPSHOT & VERIFY
+    #####################################################################
+    - name: Split snapshot group to secure point-in-time image
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - modify
+          - snapshot
+          - -snapshotgroup
+          - "{{ snapshot_group }}"
+          - -snapshot_data
+          - split
+          - -I{{ horcm_instance }}
+          - -u
+          - "{{ unit_id }}"
+      register: split_out
+      failed_when:
+        - split_out.rc != 0
+        - "'already' not in (split_out.stderr | default('') | lower)"
+      changed_when: split_out.rc == 0
+
+    - name: Verify Snapshot Group split status (PSUS)
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - get
+          - snapshot
+          - -snapshotgroup
+          - "{{ snapshot_group }}"
+          - -I{{ horcm_instance }}
+          - -u
+          - "{{ unit_id }}"
+          - -format_time
+      register: verify_split
+      until: "verify_split.stdout is search('PSUS')"
+      retries: 10
+      delay: 5
+      changed_when: false
+
+    #####################################################################
+    # STEP D: FETCH CAPACITIES & PROVISION S-VOL LDEVs
+    #####################################################################
+    - name: Query block-level capacity of source P-VOLs
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - get
+          - ldev
+          - -ldev_id
+          - "{{ item.pvol }}"
+          - -I{{ horcm_instance }}
+          - -u
+          - "{{ unit_id }}"
+      loop: "{{ ldev_mappings }}"
+      loop_control:
+        label: "Querying P-VOL {{ item.pvol }}"
+      register: pvol_capacity_info
+      changed_when: false
+
+    - name: Add S-VOL LDEVs with identical P-VOL capacities
+      vars:
+        vol_cap_line: "{{ (item.stdout_lines | select('search', 'VOL_Capacity\\(BLK\\)') | list)[0] }}"
+        vol_capacity: "{{ vol_cap_line.split(':')[1] | trim }}"
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - add
+          - ldev
+          - -ldev_id
+          - "{{ item.item.svol }}"
+          - -capacity
+          - "{{ vol_capacity }}"
+          - -pool
+          - "{{ snapshot_pool }}"
+          - -I{{ horcm_instance }}
+          - -u
+          - "{{ unit_id }}"
+      loop: "{{ pvol_capacity_info.results }}"
+      loop_control:
+        label: "Create S-VOL {{ item.item.svol }} (Capacity: {{ vol_capacity }} BLK)"
+      register: add_svol_out
+      failed_when:
+        - add_svol_out.rc != 0
+        - "'already' not in (add_svol_out.stderr | default('') | lower)"
+      changed_when: add_svol_out.rc == 0
+
+    #####################################################################
+    # STEP E: ARRANGE S-VOLS UNDER VSM RESOURCE GROUP
+    #####################################################################
+    - name: Unmap default resource paths for S-VOLs
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - unmap
+          - resource
+          - -ldev_id
+          - "{{ item.svol }}"
+          - -virtual_ldev_id
+          - "{{ item.svol }}"
+          - -I{{ horcm_instance }}
+          - -u
+          - "{{ unit_id }}"
+      loop: "{{ ldev_mappings }}"
+      loop_control:
+        label: "Unmap VSM for {{ item.svol }}"
+      failed_when: false
+      changed_when: true
+
+    - name: Add S-VOLs to target VSM Resource Group
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - add
+          - resource
+          - -resource_name
+          - "{{ vsm_resource_group }}"
+          - -ldev_id
+          - "{{ item.svol }}"
+          - -I{{ horcm_instance }}
+          - -u
+          - "{{ unit_id }}"
+      loop: "{{ ldev_mappings }}"
+      loop_control:
+        label: "Add {{ item.svol }} to Group {{ vsm_resource_group }}"
+      register: add_rg_out
+      failed_when:
+        - add_rg_out.rc != 0
+        - "'already' not in (add_rg_out.stderr | default('') | lower)"
+      changed_when: add_rg_out.rc == 0
+
+    - name: Re-map S-VOL resource mappings within VSM Resource Group
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - map
+          - resource
+          - -ldev_id
+          - "{{ item.svol }}"
+          - -virtual_ldev_id
+          - "{{ item.svol }}"
+          - -I{{ horcm_instance }}
+          - -u
+          - "{{ unit_id }}"
+      loop: "{{ ldev_mappings }}"
+      loop_control:
+        label: "Map VSM for {{ item.svol }}"
+      register: map_rg_out
+      failed_when:
+        - map_rg_out.rc != 0
+        - "'already' not in (map_rg_out.stderr | default('') | lower)"
+      changed_when: map_rg_out.rc == 0
+
+    - name: Verify S-VOL Virtualization mappings
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - get
+          - ldev
+          - -ldev_id
+          - "{{ item.svol }}"
+          - -I{{ horcm_instance }}
+          - -u
+          - "{{ unit_id }}"
+      loop: "{{ ldev_mappings }}"
+      loop_control:
+        label: "Verify virtual attributes of {{ item.svol }}"
+      register: svol_verify
+      changed_when: false
+
+    #####################################################################
+    # STEP F: MAP LUN PATHS FOR S-VOLS
+    #####################################################################
+    - name: Define target LUN paths across storage ports
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - add
+          - lun
+          - -port
+          - "{{ item.0 }}"
+          - -ldev_id
+          - "{{ item.1 }}"
+          - -I{{ horcm_instance }}
+          - -u
+          - "{{ unit_id }}"
+      loop: "{{ lun_ports | product(ldev_mappings | map(attribute='svol') | list) | list }}"
+      loop_control:
+        label: "Map LUN on Port: {{ item.0 }} -> S-VOL: {{ item.1 }}"
+      register: add_lun_out
+      failed_when:
+        - add_lun_out.rc != 0
+        - "'already' not in (add_lun_out.stderr | default('') | lower)"
+      changed_when: add_lun_out.rc == 0
+
+    #####################################################################
+    # STEP G: MAP SNAPSHOTS TO S-VOL TARGETS
+    #####################################################################
+    - name: Map split snapshots to S-VOL target LDEVs
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - map
+          - snapshot
+          - -ldev_id
+          - "{{ item.pvol }}"
+          - "{{ item.svol }}"
+          - -snapshotgroup
+          - "{{ snapshot_group }}"
+          - -I{{ horcm_instance }}
+          - -u
+          - "{{ unit_id }}"
+      loop: "{{ ldev_mappings }}"
+      loop_control:
+        label: "Map snapshot P-VOL: {{ item.pvol }} to S-VOL: {{ item.svol }}"
+      register: map_snapshot_out
+      failed_when:
+        - map_snapshot_out.rc != 0
+        - "'already' not in (map_snapshot_out.stderr | default('') | lower)"
+      changed_when: map_snapshot_out.rc == 0

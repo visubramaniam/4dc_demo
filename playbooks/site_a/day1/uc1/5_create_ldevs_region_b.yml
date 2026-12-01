@@ -1,0 +1,189 @@
+- name: UC1 - Create LDEV and Register to Resource Group (Region B)
+  hosts: localhost
+  gather_facts: false
+
+  vars_files:
+    - ../../setup/0_ansible_vault_storage_var.yml
+    - 0_region_b.yml
+
+  tasks:
+    - name: Login to RAIDCOM for both storage units
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - -login
+          - "{{ vault_storage_username }}"
+          - "{{ vault_storage_secret }}"
+          - -I{{ cci_horcm_instance }}
+          - -u
+          - "{{ item }}"
+      loop:
+        - "{{ mcu_unit }}"
+        - "{{ rcu_unit }}"
+      no_log: true
+      changed_when: false
+
+    #####################################################################
+    # STEP A-G FOR MCU (Region A DC1 - Unit 3)
+    #####################################################################
+    - name: MCU - Unmap virtual LDEV ID in resource group 0
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - unmap
+          - resource
+          - -ldev_id
+          - "{{ target_ldev }}"
+          - -virtual_ldev_id
+          - "{{ target_ldev }}"
+          - -I{{ cci_horcm_instance }}
+          - -u
+          - "{{ mcu_unit }}"
+      register: mcu_unmap
+      failed_when:
+        - mcu_unmap.rc != 0
+        - "'not match' not in (mcu_unmap.stderr | default('') | lower)"
+      changed_when: mcu_unmap.rc == 0
+
+    - name: MCU - Add LDEV to VSM resource group
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - add
+          - resource
+          - -resource_name
+          - "{{ vsm_resource_group }}"
+          - -ldev_id
+          - "{{ target_ldev }}"
+          - -I{{ cci_horcm_instance }}
+          - -u
+          - "{{ mcu_unit }}"
+      register: mcu_add_res
+      failed_when:
+        - mcu_add_res.rc != 0
+        - "'already' not in (mcu_add_res.stderr | default('') | lower)"
+      changed_when: mcu_add_res.rc == 0
+
+    - name: MCU - Map Virtual LDEV ID in resource group
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - map
+          - resource
+          - -ldev_id
+          - "{{ target_ldev }}"
+          - -virtual_ldev_id
+          - "{{ target_ldev }}"
+          - -I{{ cci_horcm_instance }}
+          - -u
+          - "{{ mcu_unit }}"
+      register: mcu_map
+      failed_when:
+        - mcu_map.rc != 0
+        - "'already' not in (mcu_map.stderr | default('') | lower)"
+      changed_when: mcu_map.rc == 0
+
+    #####################################################################
+    # STEP A-E FOR RCU (Region A DC2 - Unit 2)
+    #####################################################################
+    - name: RCU - Unmap virtual LDEV ID in resource group 0
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - unmap
+          - resource
+          - -ldev_id
+          - "{{ target_ldev }}"
+          - -virtual_ldev_id
+          - "{{ target_ldev }}"
+          - -I{{ cci_horcm_instance }}
+          - -u
+          - "{{ rcu_unit }}"
+      register: rcu_unmap
+      failed_when:
+        - rcu_unmap.rc != 0
+        - "'not match' not in (rcu_unmap.stderr | default('') | lower)"
+      changed_when: rcu_unmap.rc == 0
+
+    - name: RCU - Add LDEV to VSM resource group
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - add
+          - resource
+          - -resource_name
+          - "{{ vsm_resource_group }}"
+          - -ldev_id
+          - "{{ target_ldev }}"
+          - -I{{ cci_horcm_instance }}
+          - -u
+          - "{{ rcu_unit }}"
+      register: rcu_add_res
+      failed_when:
+        - rcu_add_res.rc != 0
+        - "'already' not in (rcu_add_res.stderr | default('') | lower)"
+      changed_when: rcu_add_res.rc == 0
+
+    - name: RCU - Map virtual reserve target
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - map
+          - resource
+          - -ldev_id
+          - "{{ target_ldev }}"
+          - -virtual_ldev_id
+          - "reserve"
+          - -I{{ cci_horcm_instance }}
+          - -u
+          - "{{ rcu_unit }}"
+      register: rcu_reserve
+      failed_when:
+        - rcu_reserve.rc != 0
+        - "'already' not in (rcu_reserve.stderr | default('') | lower)"
+      changed_when: rcu_reserve.rc == 0
+
+    #####################################################################
+    # STEP F (LDEV PROVISIONING)
+    #####################################################################
+    - name: Create actual LDEV on MCU (Unit 3)
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - add
+          - ldev
+          - -ldev_id
+          - "{{ target_ldev }}"
+          - -pool
+          - "{{ ldev_pool }}"
+          - -capacity
+          - "{{ ldev_capacity }}"
+          - -I{{ cci_horcm_instance }}
+          - -u
+          - "{{ mcu_unit }}"
+      register: mcu_ldev_create
+      failed_when:
+        - mcu_ldev_create.rc != 0
+        - "'already' not in (mcu_ldev_create.stderr | default('') | lower)"
+      changed_when: mcu_ldev_create.rc == 0
+
+    - name: Create actual LDEV on RCU (Unit 2)
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - add
+          - ldev
+          - -ldev_id
+          - "{{ target_ldev }}"
+          - -pool
+          - "{{ ldev_pool }}"
+          - -capacity
+          - "{{ ldev_capacity }}"
+          - -I{{ cci_horcm_instance }}
+          - -u
+          - "{{ rcu_unit }}"
+      register: rcu_ldev_create
+      failed_when:
+        - rcu_ldev_create.rc != 0
+        - "'already' not in (rcu_ldev_create.stderr | default('') | lower)"
+      changed_when: rcu_ldev_create.rc == 0

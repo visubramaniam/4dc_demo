@@ -1,0 +1,28 @@
+---
+- name: UC1 - End-to-End Execution Sequence for Region A & B
+  hosts: localhost
+  gather_facts: false
+
+- name: Step 1 - Create GAD LDEVs (Region A)
+  ansible.builtin.import_playbook: 1_create_ldev_region_a.yml
+
+- name: Step 2 - Map GAD LDEVs to Host Groups (Region A)
+  ansible.builtin.import_playbook: 2_add_ldev_to_hostgroup_region_a.yml
+
+- name: Step 3 - Modify HORCM Configurations (Region A)
+  ansible.builtin.import_playbook: 3_modify_horcm_config.yml
+
+- name: Step 4 - Initialize First GAD Pair (Region A)
+  ansible.builtin.import_playbook: 4_create_first_gad_pair.yml
+
+- name: Step 5 - Create GAD LDEVs (Region B)
+  ansible.builtin.import_playbook: 5_create_ldev_region_b.yml
+
+- name: Step 6 - Map GAD LDEVs to Host Groups (Region B)
+  ansible.builtin.import_playbook: 6_add_ldev_to_hostgroup_region_b.yml
+
+- name: Step 7 - Modify HORCM Configurations (Region B)
+  ansible.builtin.import_playbook: 7_modify_config_files_region_b.yml
+
+- name: Step 8 - Create UR Pairs and Second GAD Pair
+  ansible.builtin.import_playbook: 8_create_ur_pairs_and_second_gad.yml

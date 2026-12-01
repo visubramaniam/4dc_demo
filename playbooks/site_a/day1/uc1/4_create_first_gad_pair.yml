@@ -1,0 +1,42 @@
+---
+- name: UC1 - Initialize GAD Pair Creation via CCI
+  hosts: localhost
+  gather_facts: false
+
+  vars_files:
+    - 0_region_a.yml
+
+  tasks:
+    - name: Create GAD Pair on Instance 100
+      ansible.builtin.command:
+        argv:
+          - paircreate
+          - -g
+          - "{{ copy_group_name }}"
+          - -fg
+          - never
+          - -vl
+          - -jq
+          - "1"
+          - -I{{ pair_instance }}
+      register: pcreate_out
+      failed_when:
+        - pcreate_out.rc != 0
+        - "'already' not in (pcreate_out.stderr | default('') | lower)"
+      changed_when: pcreate_out.rc == 0
+
+    - name: Verify GAD pairs on Instance 100
+      ansible.builtin.command:
+        argv:
+          - pairdisplay
+          - -g
+          - "{{ copy_group_name }}"
+          - -fcx
+          - -CLI
+          - -I{{ pair_instance }}
+      register: pdisplay_out
+      changed_when: false
+
+    - name: Display pair status
+      ansible.builtin.debug:
+        var: pdisplay_out.stdout_lines

@@ -1,0 +1,245 @@
+---
+- name: Create HUR delta pairs from existing LDEVs
+  hosts: localhost
+  gather_facts: false
+
+  vars_files:
+    - 0_ansible_vault_storage_var.yml
+    - 0_storage_vars_region_a.yml
+
+  vars:
+    cci_device_group_members: >-
+      {%- set members = [] -%}
+      {%- for pair in hur_delta_pairs -%}
+        {%- set _ = members.append({
+          'device_name': cci_hur_device_name_prefix ~ '%02d' | format(loop.index0),
+          'ldev_id': '%04x' | format(pair.primary_volume_id | int)
+        }) -%}
+      {%- endfor -%}
+      {{ members }}
+
+  tasks:
+    - name: Validate HUR delta pair configuration
+      ansible.builtin.assert:
+        that:
+          - ldev_start_id is defined
+          - ldev_end_id is defined
+          - ldev_start_id | int <= ldev_end_id | int
+          - journal_ldev_config is defined
+          - journal_ldev_config.start_journal_id is defined
+        fail_msg: >-
+          Define ldev_start_id, ldev_end_id, and
+          journal_ldev_config.start_journal_id.
+
+    - name: Generate HUR delta pair mappings
+      ansible.builtin.set_fact:
+        hur_delta_pairs: >-
+          {%- set pairs = [] -%}
+          {%- set secondary_start = svol_start_id | default(ldev_start_id) | int -%}
+          {%- for primary_id in range(ldev_start_id | int, (ldev_end_id | int) + 1) -%}
+            {%- set secondary_id = secondary_start + primary_id - (ldev_start_id | int) -%}
+            {%- set _ = pairs.append({
+              'primary_volume_id': primary_id,
+              'secondary_volume_id': secondary_id,
+              'primary_journal_id': journal_ldev_config.start_journal_id | int,
+              'secondary_journal_id': journal_ldev_config.start_journal_id | int,
+              'path_group_id': path_group_id | default(0) | int
+            }) -%}
+          {%- endfor -%}
+          {{ pairs }}
+
+    - name: Show HUR delta pair plan
+      ansible.builtin.debug:
+        msg: >-
+          P-VOL {{ item.primary_volume_id }} -> S-VOL {{ item.secondary_volume_id }}
+          (journal {{ item.primary_journal_id }} -> {{ item.secondary_journal_id }},
+          path group {{ item.path_group_id }})
+      loop: "{{ hur_delta_pairs }}"
+      loop_control:
+        label: "{{ item.primary_volume_id }} -> {{ item.secondary_volume_id }}"
+
+    - name: Confirm before execution
+      ansible.builtin.pause:
+        prompt: "Proceed with creating the HUR delta pairs? Type 'yes' to continue, anything else to abort"
+      register: user_input
+
+    - name: Abort if not confirmed
+      ansible.builtin.fail:
+        msg: Execution aborted by user.
+      when: user_input.user_input | lower != 'yes'
+
+    - name: Log in to RAIDCOM for each CCI storage unit
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - -login
+          - "{{ vault_storage_username }}"
+          - "{{ vault_storage_secret }}"
+          - -I{{ cci_raidcom_horcm_instance }}
+          - -u
+          - "{{ item }}"
+      loop:
+        - "{{ cci_remote_storage_unit }}"
+        - "{{ cci_primary_storage_unit }}"
+      loop_control:
+        label: "CCI unit {{ item }}"
+      no_log: true
+      changed_when: false
+
+    - name: Add remote HUR device group members on CCI unit 0
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - add
+          - device_grp
+          - -device_grp_name
+          - "{{ cci_hur_remote_device_group_name }}"
+          - -device_name
+          - "{{ item.device_name }}"
+          - -ldev_id
+          - "{{ item.ldev_id[0:2] }}:{{ item.ldev_id[2:4] }}"
+          - -I{{ cci_raidcom_horcm_instance }}
+          - -u
+          - "{{ cci_remote_storage_unit }}"
+      loop: "{{ cci_device_group_members }}"
+      loop_control:
+        label: "{{ item.device_name }} ({{ item.ldev_id }})"
+      register: cci_remote_device_group_results
+      changed_when: cci_remote_device_group_results.rc == 0
+      failed_when: >-
+        cci_remote_device_group_results.rc != 0 and
+        'already' not in ((cci_remote_device_group_results.stdout | default('')) ~
+        (cci_remote_device_group_results.stderr | default('')) | lower)
+
+    - name: Add primary HUR device group members on CCI unit 2
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - add
+          - device_grp
+          - -device_grp_name
+          - "{{ cci_hur_primary_device_group_name }}"
+          - -device_name
+          - "{{ item.device_name }}"
+          - -ldev_id
+          - "{{ item.ldev_id[0:2] }}:{{ item.ldev_id[2:4] }}"
+          - -I{{ cci_raidcom_horcm_instance }}
+          - -u
+          - "{{ cci_primary_storage_unit }}"
+      loop: "{{ cci_device_group_members }}"
+      loop_control:
+        label: "{{ item.device_name }} ({{ item.ldev_id }})"
+      register: cci_primary_device_group_results
+      changed_when: cci_primary_device_group_results.rc == 0
+      failed_when: >-
+        cci_primary_device_group_results.rc != 0 and
+        'already' not in ((cci_primary_device_group_results.stdout | default('')) ~
+        (cci_primary_device_group_results.stderr | default('')) | lower)
+
+    - name: Add remote copy group definition on CCI unit 0
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - add
+          - copy_grp
+          - -copy_grp_name
+          - "{{ hur_copy_group_name }}"
+          - -device_grp_name
+          - "{{ cci_hur_remote_copy_device_group_name }}"
+          - -I{{ cci_raidcom_horcm_instance }}
+          - -u
+          - "{{ cci_remote_storage_unit }}"
+      register: cci_remote_copy_group_result
+      changed_when: cci_remote_copy_group_result.rc == 0
+      failed_when: >-
+        cci_remote_copy_group_result.rc != 0 and
+        'already' not in ((cci_remote_copy_group_result.stdout | default('')) ~
+        (cci_remote_copy_group_result.stderr | default('')) | lower)
+
+    - name: Add primary copy group definition on CCI unit 2
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - add
+          - copy_grp
+          - -copy_grp_name
+          - "{{ hur_copy_group_name }}"
+          - -device_grp_name
+          - "{{ cci_hur_primary_device_group_name }}"
+          - -I{{ cci_raidcom_horcm_instance }}
+          - -u
+          - "{{ cci_primary_storage_unit }}"
+      register: cci_primary_copy_group_result
+      changed_when: cci_primary_copy_group_result.rc == 0
+      failed_when: >-
+        cci_primary_copy_group_result.rc != 0 and
+        'already' not in ((cci_primary_copy_group_result.stdout | default('')) ~
+        (cci_primary_copy_group_result.stderr | default('')) | lower)
+
+    - name: Inspect existing HUR delta pairs through CCI
+      ansible.builtin.command:
+        argv:
+          - pairdisplay
+          - -g
+          - "{{ hur_copy_group_name }}"
+          - -fcxe
+          - -CLI
+          - -I{{ cci_pair_horcm_instance }}
+      register: cci_pair_display
+      changed_when: false
+      failed_when: false
+
+    - name: Count existing HUR delta pairs in the CCI copy group
+      ansible.builtin.set_fact:
+        cci_existing_pair_count: >-
+          {{ cci_device_group_members |
+             selectattr('device_name', 'in', cci_pair_display.stdout | default('')) |
+             list | length }}
+
+    - name: Refuse a partially created HUR delta CCI copy group
+      ansible.builtin.assert:
+        that:
+          - cci_existing_pair_count | int == 0 or
+            cci_existing_pair_count | int == cci_device_group_members | length
+        fail_msg: >-
+          The CCI copy group {{ hur_copy_group_name }} contains
+          {{ cci_existing_pair_count }} of {{ cci_device_group_members | length }}
+          expected HUR pairs. Resolve the partial group before rerunning paircreate.
+
+    - name: Create HUR delta pairs through CCI
+      ansible.builtin.command:
+        argv:
+          - paircreate
+          - -g
+          - "{{ hur_copy_group_name }}"
+          - -f
+          - async
+          - -vl
+          - -nocsus
+          - -jp
+          - "{{ journal_ldev_config.start_journal_id | int }}"
+          - -js
+          - "{{ journal_ldev_config.start_journal_id | int }}"
+          - -I{{ cci_pair_horcm_instance }}
+      register: cci_paircreate_result
+      when: >-
+        cci_existing_pair_count | int == 0 or
+        'SMPL' in (cci_pair_display.stdout | default(''))
+
+    - name: Verify HUR delta pairs through CCI
+      ansible.builtin.command:
+        argv:
+          - pairdisplay
+          - -g
+          - "{{ hur_copy_group_name }}"
+          - -fcxe
+          - -CLI
+          - -I{{ cci_pair_horcm_instance }}
+      register: cci_final_pair_display
+      changed_when: false
+
+    - name: Show HUR delta pair results
+      ansible.builtin.debug:
+        msg:
+          pairdisplay: "{{ cci_final_pair_display.stdout_lines | default([]) }}"
+          paircreate: "{{ cci_paircreate_result.stdout_lines | default([]) }}"

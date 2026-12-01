@@ -1,0 +1,33 @@
+---
+# ######################################################################################
+# Example : Resource Group  Playbook
+# ######################################################################################
+- name: Resource Group Management
+  hosts: localhost
+  gather_facts: false
+
+  vars_files:
+    - ../DEMO/0_ansible_vault_storage_var.yml
+    - ../DEMO/0_storage_vars_region_b.yml
+
+  vars:
+    # Common connection info for all tasks
+    connection_info:
+      address: "{{ third_storage_address }}"
+      username: "{{ vault_third_storage_username }}"
+      password: "{{ vault_third_storage_secret }}"
+    rcu_connection_info:
+      address: "{{ fourth_storage_address }}"
+      username: "{{ vault_fourth_storage_username }}"
+      password: "{{ vault_fourth_storage_secret }}"
+
+  tasks:
+    ####################################################################
+    # Task Name : Get MCU Resource Group by name
+    ####################################################################
+    - name: Get MCU Resource Group by name
+      hitachivantara.vspone_block.vsp.hv_resource_group_facts:
+        connection_info: "{{ connection_info }}"
+        spec:
+          name: "{{ mcu_rg_name }}"
+      register: mcu_rg_facts_result

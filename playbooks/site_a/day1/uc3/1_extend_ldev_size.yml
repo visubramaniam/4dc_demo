@@ -1,0 +1,169 @@
+---
+- name: UC3 - Extend Replicated LDEV Sizes Across All 4 Arrays (GAD & HUR)
+  hosts: localhost
+  gather_facts: false
+
+  vars_files:
+    - ../../setup/0_ansible_vault_storage_var.yml
+
+  vars:
+    # Target capacity to extend the LDEVs to (must be larger than current size)
+    new_capacity: "45G"
+    
+    # LDEV IDs to expand (df:01 to df:03)
+    target_ldevs:
+      - "df:00"
+      - "df:01"
+      - "df:02"
+      - "df:03"
+
+    # All 4 storage units involved in the 4DC setup
+    storage_units:
+      - { id: 3, name: "Region A DC1 (MCU)" }
+      - { id: 2, name: "Region A DC2 (RCU)" }
+      - { id: 0, name: "Region B DC1 (MCU)" }
+      - { id: 1, name: "Region B DC2 (RCU)" }
+
+    # Group names and pair instances for splitting and resyncing
+    group_configurations:
+      - { name: "DEMO_ESX_R_A_GAD", instance: 100 }
+      - { name: "DEMO_ESX_R_A_HUR_M", instance: 110 }
+      - { name: "DEMO_ESX_R_B_GAD", instance: 200 }
+
+  tasks:
+    #####################################################################
+    # STEP A: SPLIT REPLICATION PAIRS
+    # (LDEVs cannot be resized while they are in active PAIR status)
+    #####################################################################
+    - name: Split GAD & HUR replication pairs
+      ansible.builtin.command:
+        argv:
+          - pairsplit
+          - -g
+          - "{{ item.name }}"
+          - -I{{ item.instance }}
+      loop: "{{ group_configurations }}"
+      register: pairsplit_out
+      failed_when:
+        - pairsplit_out.rc != 0
+        - "'not refer' not in (pairsplit_out.stderr | default('') | lower) and 'cmd' not in (pairsplit_out.stderr | default('') | lower)"
+      changed_when: pairsplit_out.rc == 0
+
+    #####################################################################
+    # STEP B: LOGIN TO RAIDCOM FOR ALL 4 ARRAYS
+    #####################################################################
+    - name: Login to RAIDCOM on all four storage units
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - -login
+          - "{{ vault_storage_username }}"
+          - "{{ vault_storage_secret }}"
+          - -I0
+          - -u
+          - "{{ item.id }}"
+      loop: "{{ storage_units }}"
+      loop_control:
+        label: "{{ item.name }} (Unit {{ item.id }})"
+      no_log: true
+      changed_when: false
+
+    #####################################################################
+    # STEP C: MODIFY LDEV CAPACITY ON ALL 4 ARRAYS
+    #####################################################################
+    - name: Extend LDEV capacities to new size
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - extend
+          - ldev
+          - -ldev_id
+          - "{{ item.1 }}"
+          - -capacity
+          - "{{ new_capacity }}"
+          - -request_id
+          - auto
+          - -I0
+          - -u
+          - "{{ item.0.id }}"
+      loop: "{{ storage_units | product(target_ldevs) | list }}"
+      loop_control:
+        label: "{{ item.0.name }} -> LDEV {{ item.1 }} to {{ new_capacity }}"
+      register: extend_out
+      failed_when:
+        - extend_out.rc != 0
+        - "'already' not in (extend_out.stderr | default('') | lower)"
+      changed_when: extend_out.rc == 0
+
+    #####################################################################
+    # STEP D: RESYNC REPLICATION PAIRS
+    #####################################################################
+    - name: Resync GAD Pair Region A (Instance 100)
+      ansible.builtin.command:
+        argv:
+          - pairresync
+          - -g
+          - "DEMO_ESX_R_A_GAD"
+          - -I100
+      register: pairresync_gad_a
+      failed_when:
+        - pairresync_gad_a.rc != 0
+        - "'already' not in (pairresync_gad_a.stderr | default('') | lower)"
+      changed_when: pairresync_gad_a.rc == 0
+
+    - name: Resync Primary HUR Pair (Instance 110)
+      ansible.builtin.command:
+        argv:
+          - pairresync
+          - -g
+          - "DEMO_ESX_R_A_HUR_M"
+          - -I110
+      register: pairresync_hur_m
+      failed_when:
+        - pairresync_hur_m.rc != 0
+        - "'already' not in (pairresync_hur_m.stderr | default('') | lower)"
+      changed_when: pairresync_hur_m.rc == 0
+
+    - name: Resync GAD Pair Region B (Instance 200)
+      ansible.builtin.command:
+        argv:
+          - pairresync
+          - -g
+          - "DEMO_ESX_R_B_GAD"
+          - -I200
+      register: pairresync_gad_b
+      failed_when:
+        - pairresync_gad_b.rc != 0
+        - "'already' not in (pairresync_gad_b.stderr | default('') | lower)"
+      changed_when: pairresync_gad_b.rc == 0
+
+ # ...existing code...
+    #####################################################################
+    # STEP E: VERIFY PAIR AND COPING STATUS
+    #####################################################################
+    - name: Verify pair display configuration status
+      ansible.builtin.command:
+        argv:
+          - pairdisplay
+          - -g
+          - "{{ item.name }}"
+          - -fcx
+          - -CLI
+          - -I{{ item.instance }}
+      loop: "{{ group_configurations }}"
+      loop_control:
+        label: "Check status of {{ item.name }}"
+      register: final_pairdisplay
+      changed_when: false
+
+    - name: Output final replication status
+      ansible.builtin.debug:
+        msg:
+          - "========================================================================================================================"
+          - "Replication Group: {{ item.item.name }} (Instance: {{ item.item.instance }})"
+          - "========================================================================================================================"
+          - "{{ (item.stdout | replace('\t', '        ')).splitlines() }}"
+      loop: "{{ final_pairdisplay.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+# ...existing code...

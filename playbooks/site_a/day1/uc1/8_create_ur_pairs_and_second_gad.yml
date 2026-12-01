@@ -1,0 +1,136 @@
+---
+- name: UC1 - Configure HUR and GAD Region B Groups
+  hosts: localhost
+  gather_facts: false
+
+  vars_files:
+    - 0_region_b.yml
+
+  vars:
+    local_conf_dir: "{{ playbook_dir }}"
+    sys_etc_dir: "/etc"
+
+  tasks:
+    - name: Update horcm110.conf with HUR M entry
+      ansible.builtin.lineinfile:
+        path: "{{ local_conf_dir }}/horcm110.conf"
+        insertbefore: '^HORCM_INST'
+        line: "DEMO_ESX_R_A_HUR_M      DEMO_HUR_M_03   542222:20       {{ target_ldev }}   h0"
+        state: present
+      register: edit_110
+
+    - name: Update horcm111.conf with HUR DL entry
+      ansible.builtin.lineinfile:
+        path: "{{ local_conf_dir }}/horcm111.conf"
+        insertbefore: '^HORCM_INST'
+        line: "DEMO_ESX_R_A_HUR        DEMO_HUR_DL_03  542222:20       {{ target_ldev }}   h1"
+        state: present
+      register: edit_111
+
+    - name: Update horcm210.conf (Line 1 - HUR M entry)
+      ansible.builtin.lineinfile:
+        path: "{{ local_conf_dir }}/horcm210.conf"
+        insertbefore: '^HORCM_INST'
+        line: "DEMO_ESX_R_A_HUR_M      DEMO_HUR_M_03   533333:20       {{ target_ldev }}   h0"
+        state: present
+
+    - name: Update horcm210.conf (Line 2 - HUR DL entry)
+      ansible.builtin.lineinfile:
+        path: "{{ local_conf_dir }}/horcm210.conf"
+        insertbefore: '^HORCM_INST'
+        line: "DEMO_ESX_R_A_HUR        DEMO_HUR_DL_03  533333:20       {{ target_ldev }}   h1"
+        state: present
+
+    - name: Copy modified copy configs to standard system directory (/etc)
+      ansible.builtin.copy:
+        src: "{{ local_conf_dir }}/{{ item }}"
+        dest: "{{ sys_etc_dir }}/{{ item }}"
+        owner: root
+        group: root
+        mode: '0644'
+      loop:
+        - horcm110.conf
+        - horcm111.conf
+        - horcm210.conf
+
+    - name: Shutdown HORCM Instances 110, 111, and 210
+      ansible.builtin.command:
+        argv:
+          - horcmshutdown.sh
+          - "110"
+          - "111"
+          - "210"
+      failed_when: false
+      changed_when: true
+
+    - name: Start HORCM Instances 110, 111, and 210
+      ansible.builtin.command:
+        argv:
+          - horcmstart.sh
+          - "110"
+          - "111"
+          - "210"
+      changed_when: true
+
+    - name: Create the HUR Delta Resync GAD/HUR three-data-center pair
+      ansible.builtin.command:
+        argv:
+          - paircreate
+          - -g
+          - "DEMO_ESX_R_A_HUR"
+          - -d
+          - "DEMO_HUR_DL_03"
+          - -f
+          - "async"
+          - "-vl"
+          - "-nocsus"
+          - "-jp"
+          - "20"
+          - "-js"
+          - "20"
+          - "-IH111"
+      register: delta_resync_out
+      failed_when:
+        - delta_resync_out.rc != 0
+        - "'already' not in (delta_resync_out.stderr | default('') | lower)"
+      changed_when: delta_resync_out.rc == 0
+
+    - name: Create the primary HUR copy mirror group pair
+      ansible.builtin.command:
+        argv:
+          - paircreate
+          - -g
+          - "DEMO_ESX_R_A_HUR_M"
+          - -d
+          - "DEMO_HUR_M_03"
+          - -f
+          - "async"
+          - "-vl"
+          - "-jp"
+          - "20"
+          - "-js"
+          - "20"
+          - "-IH110"
+      register: hur_mirror_out
+      failed_when:
+        - hur_mirror_out.rc != 0
+        - "'already' not in (hur_mirror_out.stderr | default('') | lower)"
+      changed_when: hur_mirror_out.rc == 0
+
+    - name: Create Region B GAD sync replication pair
+      ansible.builtin.command:
+        argv:
+          - paircreate
+          - -g
+          - "DEMO_ESX_R_B_GAD"
+          - -fg
+          - "never"
+          - "-jq"
+          - "1"
+          - "-vl"
+          - "-I200"
+      register: gad_b_out
+      failed_when:
+        - gad_b_out.rc != 0
+        - "'already' not in (gad_b_out.stderr | default('') | lower)"
+      changed_when: gad_b_out.rc == 0

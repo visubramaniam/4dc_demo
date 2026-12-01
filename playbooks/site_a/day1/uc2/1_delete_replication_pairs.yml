@@ -1,0 +1,37 @@
+---
+- name: UC2 - Delete Replication Pair
+  hosts: localhost
+  gather_facts: false
+
+  vars_files:
+    - ../../setup/0_ansible_vault_storage_var.yml
+
+  vars:
+    # All 4 storage units involved in the 4DC setup
+    storage_units:
+      - { id: 3, name: "Region A DC1 (MCU)" }
+      - { id: 2, name: "Region A DC2 (RCU)" }
+      - { id: 0, name: "Region B DC1 (MCU)" }
+      - { id: 1, name: "Region B DC2 (RCU)" }
+
+    # Group names and pair instances for splitting and removing replication pairs
+    group_configurations:
+      - { name: "DEMO_ESX_R_A_GAD", instance: 100, device_name: "DEMO_GAD_A_03", option: "" }
+      - { name: "DEMO_ESX_R_A_GAD", instance: 100, device_name: "DEMO_GAD_A_03", option: "-S" }
+      - { name: "DEMO_ESX_R_A_HUR_M", instance: 110, device_name: "DEMO_HUR_M_03", option: "-S" }
+      - { name: "DEMO_ESX_R_A_HUR", instance: 111, device_name: "DEMO_HUR_DL_03", option: "-S" }
+      - { name: "DEMO_ESX_R_B_GAD", instance: 200, device_name: "DEMO_GAD_B_03", option: "" }
+      - { name: "DEMO_ESX_R_B_GAD", instance: 200, device_name: "DEMO_GAD_B_03", option: "-S" }
+ 
+    #####################################################################
+    # STEP A: SPLIT REPLICATION PAIRS
+    # (LDEVs cannot be resized while they are in active PAIR status)
+    #####################################################################
+# ...existing code...
+  tasks:
+    - name: Split pairs and wait for SMPL status when using -S
+      ansible.builtin.include_tasks: split_and_verify_pair.yml
+      loop: "{{ group_configurations }}"
+      loop_control:
+        loop_var: pair_config
+        label: "{{ pair_config.name }} / {{ pair_config.device_name }} / {{ pair_config.option | default('standard') }}"

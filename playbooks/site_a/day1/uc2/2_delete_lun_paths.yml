@@ -1,0 +1,64 @@
+---
+- name: UC2 - Delete LUN Paths Across All 4 Storage Units
+  hosts: localhost
+  gather_facts: false
+
+  vars_files:
+    - ../../setup/0_ansible_vault_storage_var.yml
+
+  vars:
+    # Target LDEV to clean up
+    target_ldev: "df:03"
+    cci_horcm_instance: 0
+
+    # Ports and Unit mappings extracted from Region A & Region B configurations
+    lun_delete_mappings:
+      - { unit: 3, port: "CL1-A-3" }
+      - { unit: 3, port: "CL2-A-3" }
+      - { unit: 2, port: "CL1-A-5" }
+      - { unit: 2, port: "CL2-B-5" }
+      - { unit: 1, port: "CL1-A-2" }
+      - { unit: 1, port: "CL2-A-2" }
+      - { unit: 0, port: "CL3-A-3" }
+      - { unit: 0, port: "CL4-A-3" }
+
+  tasks:
+    - name: Login to RAIDCOM on all 4 storage units
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - -login
+          - "{{ vault_storage_username }}"
+          - "{{ vault_storage_secret }}"
+          - -I{{ cci_horcm_instance }}
+          - -u
+          - "{{ item }}"
+      loop:
+        - 3
+        - 2
+        - 1
+        - 0
+      no_log: true
+      changed_when: false
+
+    - name: Delete LUN paths for LDEV
+      ansible.builtin.command:
+        argv:
+          - raidcom
+          - delete
+          - lun
+          - -port
+          - "{{ item.port }}"
+          - -ldev_id
+          - "{{ target_ldev }}"
+          - -I{{ cci_horcm_instance }}
+          - -u
+          - "{{ item.unit }}"
+      loop: "{{ lun_delete_mappings }}"
+      loop_control:
+        label: "Unit: {{ item.unit }} | Port: {{ item.port }} (LDEV: {{ target_ldev }})"
+      register: delete_lun_results
+      failed_when:
+        - delete_lun_results.rc != 0
+        - "'not exist' not in (delete_lun_results.stderr | default('') | lower) and 'not defined' not in (delete_lun_results.stderr | default('') | lower)"
+      changed_when: delete_lun_results.rc == 0
